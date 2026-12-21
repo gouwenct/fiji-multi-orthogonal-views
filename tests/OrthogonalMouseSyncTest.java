@@ -1,3 +1,4 @@
+import ij.IJ;
 import ij.ImageJ;
 import ij.ImagePlus;
 import ij.ImageStack;
@@ -5,6 +6,7 @@ import ij.Prefs;
 import ij.WindowManager;
 import ij.gui.ImageCanvas;
 import ij.plugin.Orthogonal_Views;
+import ij.plugin.frame.PlugInFrame;
 import ij.process.ByteProcessor;
 import java.awt.Component;
 import java.awt.Checkbox;
@@ -17,7 +19,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.WindowEvent;
 import java.util.Arrays;
 
-/** Dispatches mouse events through real canvases and selects the real Sync Windows list. */
+/** Pass "builtin" to test Synchronize Windows, "both" to also open the other panel unselected. */
 public class OrthogonalMouseSyncTest {
     static final ImagePlus[] images = new ImagePlus[4];
     static final Orthogonal_Views[] views = new Orthogonal_Views[4];
@@ -45,11 +47,13 @@ public class OrthogonalMouseSyncTest {
                 images[i].show();
             }
             boolean syncFirst = args.length == 0 || !args[0].equals("ortho-first");
-            Sync_Windows[] sync = new Sync_Windows[1];
-            if (syncFirst) EventQueue.invokeAndWait(() -> {
-                sync[0] = new Sync_Windows();
-                sync[0].run("");
-            });
+            boolean builtin = Arrays.asList(args).contains("builtin");
+            String plugin = builtin ? "ij.plugin.frame.SyncWindows" : "Sync_Windows";
+            if (Arrays.asList(args).contains("both"))
+                EventQueue.invokeAndWait(() -> IJ.runPlugIn(builtin ? "Sync_Windows" : "ij.plugin.frame.SyncWindows", ""));
+            PlugInFrame[] sync = new PlugInFrame[1];
+            Runnable openSync = () -> sync[0] = (PlugInFrame)IJ.runPlugIn(plugin, "");
+            if (syncFirst) EventQueue.invokeAndWait(openSync);
             EventQueue.invokeAndWait(() -> { });
             for (int i = 0; i < images.length; i++) {
                 Prefs.rotateYZ = i == 2;
@@ -60,14 +64,10 @@ public class OrthogonalMouseSyncTest {
                 WindowManager.setTempCurrentImage(null);
                 awaitView(views[i]);
             }
-            if (!syncFirst) EventQueue.invokeAndWait(() -> {
-                sync[0] = new Sync_Windows();
-                sync[0].run("");
-            });
+            if (!syncFirst) EventQueue.invokeAndWait(openSync);
             if (args.length > 0 && args[0].equals("reopen")) EventQueue.invokeAndWait(() -> {
                 sync[0].windowClosing(new WindowEvent(sync[0], WindowEvent.WINDOW_CLOSING));
-                sync[0] = new Sync_Windows();
-                sync[0].run("");
+                openSync.run();
             });
             EventQueue.invokeAndWait(() -> {
                 List list = findList(sync[0]);
@@ -76,7 +76,7 @@ public class OrthogonalMouseSyncTest {
                     for (int j = 0; j < 3; j++)
                         if (list.getItem(i).equals(images[j].getTitle())) list.select(i);
                 }
-                sync[0].itemStateChanged(new ItemEvent(list, ItemEvent.ITEM_STATE_CHANGED,
+                list.dispatchEvent(new ItemEvent(list, ItemEvent.ITEM_STATE_CHANGED,
                     Integer.valueOf(0), ItemEvent.SELECTED));
             });
             int[] unselected = views[3].getCrossLoc();
@@ -121,7 +121,7 @@ public class OrthogonalMouseSyncTest {
                 throw new AssertionError("Closing a source left its orthogonal windows open");
             if (views[0].getXZImage().getWindow() == null)
                 throw new AssertionError("Closing B also closed A");
-            System.out.println("PASS: " + (args.length == 0 ? "sync-first" : args[0])
+            System.out.println("PASS: " + plugin + " " + (args.length == 0 ? "sync-first" : args[0])
                 + "; mouse events, view redraw, sync controls, C/T, unselected D and window lifecycle");
             System.exit(0);
         } catch (Throwable error) {
@@ -143,7 +143,7 @@ public class OrthogonalMouseSyncTest {
 
     static Checkbox findCheckbox(Container container, String label) {
         for (Component component : container.getComponents()) {
-            if (component instanceof Checkbox && ((Checkbox)component).getLabel().equals(label))
+            if (component instanceof Checkbox && ((Checkbox)component).getLabel().equalsIgnoreCase(label))
                 return (Checkbox)component;
             if (component instanceof Container) {
                 Checkbox check = findCheckbox((Container)component, label);
@@ -202,9 +202,8 @@ public class OrthogonalMouseSyncTest {
                     && views[i].getXZImage().getTitle().equals("XZ " + y)
                     && views[i].getYZImage().getTitle().equals((i == 2 ? "ZY " : "YZ ") + x);
         } while (!matches && System.currentTimeMillis() < deadline);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 3; i++)
             System.out.println(action + " " + images[i].getTitle() + " " + Arrays.toString(views[i].getCrossLoc()));
-            if (!matches) throw new AssertionError(action + ": expected " + Arrays.toString(expected));
-        }
+        if (!matches) throw new AssertionError(action + ": expected " + Arrays.toString(expected));
     }
 }

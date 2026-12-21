@@ -10,11 +10,19 @@ from pathlib import Path
 
 
 BASE_SHA256 = "2e1a09961dfb41cee66ddc821b2577a41a072566ce45a49bae69267099741e20"
+V020_SHA256 = "2f880b1489130fef7dcc085c2fc5e39a06a74f02062350cf692b1ebad81cd9f9"
+DUAL_SYNC_SHA256 = "935879c70f02e4b83756d26d13b09382c11a1f135caa28f749d87998920ad0ed"
+ORTHOGONAL_UPGRADES = {
+    V020_SHA256: ".before-synchronize-windows",
+    DUAL_SYNC_SHA256: ".before-batch-orthogonal",
+}
 SUPPORTED_SHA256 = {
     BASE_SHA256,
     "15c18090a560e7be334445f6e4f3335efc0fcd1b491f8325ba8402562c95feaf",  # v0.1.0
+    *ORTHOGONAL_UPGRADES,
 }
-PATCH_ENTRIES = ("ij/plugin/Orthogonal_Views.class", "ij/plugin/DragAndDrop.class")
+ORTHOGONAL = "ij/plugin/Orthogonal_Views.class"
+PATCH_ENTRIES = (ORTHOGONAL, "ij/plugin/DragAndDrop.class")
 
 
 def sha256(path: Path) -> str:
@@ -38,24 +46,32 @@ def main() -> int:
     patch_root = project_root / "patch"
     snapshot_source = project_root / "src" / "Snapshot_.groovy"
     snapshot = jar.parent.parent / "scripts" / "Plugins" / "Snapshot_.groovy"
-    class_files = {
-        entry: patch_root / entry
-        for entry in PATCH_ENTRIES
-    }
-    if not jar.is_file() or not snapshot_source.is_file() or not all(path.is_file() for path in class_files.values()):
-        print("missing JAR, patch class or Snapshot source", file=sys.stderr)
+    if not jar.is_file():
+        print(f"missing JAR: {jar}", file=sys.stderr)
         return 2
 
     actual = sha256(jar)
-    if actual.lower() not in SUPPORTED_SHA256:
+    if actual not in SUPPORTED_SHA256:
         print(f"unsupported JAR hash: {actual}", file=sys.stderr)
-        print("expected stock ij-1.54p.jar or the v0.1.0 release; see PATCH.md", file=sys.stderr)
+        print("expected stock ij-1.54p.jar, v0.1.0, v0.2.0 or the dual-sync patch; see PATCH.md", file=sys.stderr)
         return 1
 
-    backup = jar.with_name(jar.name + ".before-v0.2.0")
+    # v0.2.0 already has drag-and-drop and may have a customized Snapshot script.
+    sync_only = actual in ORTHOGONAL_UPGRADES
+    entries = (ORTHOGONAL,) if sync_only else PATCH_ENTRIES
+    class_files = {entry: patch_root / entry for entry in entries}
+    if not all(path.is_file() for path in class_files.values()) or (not sync_only and not snapshot_source.is_file()):
+        print("missing patch class or Snapshot source", file=sys.stderr)
+        return 2
+
+    suffix = ORTHOGONAL_UPGRADES.get(actual, ".before-v0.2.0")
+    backup = jar.with_name(jar.name + suffix)
     snapshot_backup = snapshot.with_name(snapshot.name + ".before-v0.2.0")
-    had_snapshot = snapshot.is_file()
-    for original, saved in ((jar, backup), (snapshot, snapshot_backup)):
+    had_snapshot = not sync_only and snapshot.is_file()
+    backups = [(jar, backup)]
+    if not sync_only:
+        backups.append((snapshot, snapshot_backup))
+    for original, saved in backups:
         if saved.exists() and (not original.is_file() or sha256(saved) != sha256(original)):
             print(f"backup differs from current file: {saved}", file=sys.stderr)
             return 1
@@ -78,17 +94,18 @@ def main() -> int:
             missing = set(class_files) - found
             if missing:
                 raise RuntimeError(f"missing {', '.join(sorted(missing))} in {jar}")
-        snapshot.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(prefix="Snapshot_", suffix=".tmp", dir=snapshot.parent)
-        os.close(descriptor)
-        snapshot_temporary = Path(temporary_name)
-        shutil.copyfile(snapshot_source, snapshot_temporary)
         if not backup.exists():
             shutil.copy2(jar, backup)
-        if had_snapshot and not snapshot_backup.exists():
-            shutil.copy2(snapshot, snapshot_backup)
-        snapshot_temporary.replace(snapshot)
-        snapshot_installed = True
+        if not sync_only:
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary_name = tempfile.mkstemp(prefix="Snapshot_", suffix=".tmp", dir=snapshot.parent)
+            os.close(descriptor)
+            snapshot_temporary = Path(temporary_name)
+            shutil.copyfile(snapshot_source, snapshot_temporary)
+            if had_snapshot and not snapshot_backup.exists():
+                shutil.copy2(snapshot, snapshot_backup)
+            snapshot_temporary.replace(snapshot)
+            snapshot_installed = True
         temporary.replace(jar)
     except Exception:
         if snapshot_installed:
@@ -104,7 +121,8 @@ def main() -> int:
 
     print(f"patched: {jar}")
     print(f"backup:  {backup}")
-    print(f"snapshot: {snapshot}")
+    if snapshot_installed:
+        print(f"snapshot: {snapshot}")
     if had_snapshot:
         print(f"snapshot backup: {snapshot_backup}")
     print(f"sha256:  {sha256(jar)}")

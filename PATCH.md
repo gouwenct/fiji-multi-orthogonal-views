@@ -7,7 +7,9 @@
 - 基础 JAR SHA-256：`2E1A09961DFB41CEE66DDC821B2577A41A072566CE45A49BAE69267099741E20`
 - 已发布 v0.1.0 的 JAR SHA-256：`15C18090A560E7BE334445F6E4F3335EFC0FCD1B491F8325BA8402562C95FEAF`
 - v0.2.0 JAR SHA-256：`2F880B1489130FEF7DCC085C2FC5E39A06A74F02062350CF692B1EBAD81CD9F9`
-- 当前补丁类 SHA-256：`506DEFF642A2AFDCA8C9DF62D6D738EA0938E7258A15ACA83CE4C887F3B77979`
+- 内置同步修复版 JAR SHA-256：`935879C70F02E4B83756D26D13B09382C11A1F135CAA28F749D87998920AD0ED`
+- v0.3.0 批量打开版 JAR SHA-256：`F20B3CCF2AAAAA3075E1672CA4531F1FC505B3B5C35A306E9B16D1828F71DCBE`
+- 当前补丁类 SHA-256：`C86AE00226C03D3B6CA65C4BB76CC1B6DE2CB56389A80585A51C92B64ABCC3A6`
 - 当前拖放类 SHA-256：`27985876EC48BD401B637A6EE6B21F9F9329AEFA59BB6C95249238A05026D0EB`
 - Java：8 或更高版本运行 Fiji；应用补丁不需要 JDK。
 - 同步插件：已验证 `Sync_Win-1.7-fiji4.jar`，完整包内置此版本。
@@ -17,12 +19,28 @@
 ## 安装与升级
 
 1. 保存图像并关闭 Fiji。
-2. 解压补丁包，在其目录运行 `python tools/apply_patch.py "D:\Path\to\Fiji.app\jars\ij-1.54p.jar"`。
+2. 解压 [v0.3.0 补丁包](https://github.com/gouwenct/fiji-multi-orthogonal-views/releases/download/v0.3.0/fiji-multi-orthogonal-views-patch-v0.3.0.zip)，在补丁根目录运行 `python tools/apply_patch.py "D:\Path\to\Fiji.app\jars\ij-1.54p.jar"`。
 3. 重新启动 Fiji。同步操作见 [README.md](README.md#多图-orthogonal-views-同步)，快照操作见 [SNAPSHOT.md](SNAPSHOT.md)。
 
-安装器要求 Python 3.8 或更高版本，并检查上面列出的原版或 v0.1.0 JAR 哈希。其他版本停止安装。更新内容是 JAR 内的两个类和 `scripts/Plugins/Snapshot_.groovy`；旧文件分别保留为同目录的 `.before-v0.2.0` 备份。原来没有 Snapshot 脚本时会新建脚本，不产生脚本备份。替换失败时恢复脚本，可在解除文件占用后重试。
+安装器要求 Python 3.8 或更高版本，按上面的 JAR 哈希识别版本。原版和 v0.1.0 会更新两个类和 `scripts/Plugins/Snapshot_.groovy`，旧文件分别保留为同目录的 `.before-v0.2.0` 备份。原来没有 Snapshot 脚本时会新建脚本。替换失败时恢复脚本，可在解除文件占用后重试。
 
-如需回退，关闭 Fiji，将两个备份恢复为原文件名；原来没有脚本时移除本次安装的脚本。安装器测试见 [ApplyPatchTest.py](tests/ApplyPatchTest.py)，覆盖两个受支持版本、备份、未知哈希拒绝、Windows 文件占用时的回滚与重试。
+从原版和 v0.1.0 升级后如需回退，关闭 Fiji，将两个备份恢复为原文件名。原来没有脚本时移除本次安装的脚本。安装器测试见 [ApplyPatchTest.py](tests/ApplyPatchTest.py)，依次传入原版、v0.1.0、v0.2.0 和内置同步修复版的 JAR 路径，覆盖备份、未知哈希拒绝、文件占用时的回滚与重试。
+
+## 批量打开正交视图
+
+在内置 `Synchronize Windows` 选中多项后，按 `Shift+H` 或执行 `Orthogonal Views`。[Orthogonal_Views.java](src/Orthogonal_Views.java) 在创建窗口前按图像 ID 记录选择，跳过单层图和已打开的组。快照恢复的堆栈和直接打开的堆栈都适用。选中少于两项时沿用单图开关。Fiji 插件 `Sync Windows` 继续提供截面联动。
+
+从内置同步修复版升级时，安装器只替换 `ij/plugin/Orthogonal_Views.class`，原 JAR 备份为 `jars/ij-1.54p.jar.before-batch-orthogonal`。回退时先关闭 Fiji，将批量打开版 JAR 移到 Fiji 目录外，再将备份复制为 `jars/ij-1.54p.jar`。
+
+[SnapshotDropTest.groovy](tests/SnapshotDropTest.groovy) 恢复两张嵌入 TIFF，选中这两张图，把第三张图设为活动窗口，验证快捷键批量打开、菜单补开、重复执行和关闭。
+
+## 内置 Synchronize Windows 支持
+
+已发布的 v0.2.0 只读取 Fiji 插件 `Sync_Windows` 的选择列表。[Orthogonal_Views.java](src/Orthogonal_Views.java) 现在也读取 ImageJ 内置的 `ij.plugin.frame.SyncWindows`。在任一面板中选中原始堆栈，开启光标和 Z 层同步，即可从 XY、XZ 或 YZ 单击或拖动交叉点。关闭 Z 层同步后各图保留自己的 Z。
+
+从 v0.2.0 升级时，关闭 Fiji 后使用本仓库的 [apply_patch.py](tools/apply_patch.py) 执行上面的安装命令。安装器仅替换 `ij/plugin/Orthogonal_Views.class`，将原 JAR 备份为同目录的 `ij-1.54p.jar.before-synchronize-windows`。回退时关闭 Fiji，将当前 JAR 移到 Fiji 目录外，再把备份复制为原文件名。
+
+使用下文的 Java 8 编译器和 `-g` 编译正交视图类。[OrthogonalMouseSyncTest.java](tests/OrthogonalMouseSyncTest.java) 的三种顺序均可追加 `builtin` 测试内置面板，追加 `both` 时另一个面板也打开，选择列表为空。
 
 ## 鼠标同步修复（v0.2.0）
 

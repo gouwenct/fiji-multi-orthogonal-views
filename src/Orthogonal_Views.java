@@ -2,6 +2,7 @@ package ij.plugin;
 import ij.*;
 import ij.gui.*;
 import ij.measure.*;
+import ij.plugin.frame.SyncWindows;
 import ij.process.*;
 import java.awt.*;
 import java.awt.image.*;
@@ -60,17 +61,41 @@ public class Orthogonal_Views implements PlugIn, MouseListener, MouseMotionListe
 
 	 
 	public void run(String arg) {
-		imp = IJ.getImage();
+		ImagePlus current = IJ.getImage();
+		SyncWindows sync = SyncWindows.getInstance();
+		// Opening XZ/YZ rebuilds the panel's list, so capture the selection first.
+		ArrayList<ImagePlus> selected = new ArrayList<>();
+		int[] ids = WindowManager.getIDList();
+		if (sync!=null && sync.isDisplayable() && ids!=null) {
+			for (int id : ids) {
+				ImagePlus image = WindowManager.getImage(id);
+				if (image!=null && sync.getIndexOfImage(image)>=0)
+					selected.add(image);
+			}
+		}
+		if (selected.size()<2) {
+			open(current, false);
+			return;
+		}
+		for (ImagePlus image : selected) {
+			if (image.getWindow()==null || image.getNSlices()<=1)
+				continue;
+			Orthogonal_Views view = image==current ? this : new Orthogonal_Views();
+			view.open(image, true);
+		}
+	}
+
+	private void open(ImagePlus source, boolean batch) {
+		imp = source;
 		boolean isStack = imp.getStackSize()>1;
 		hyperstack = imp.isHyperStack();
 		if ((hyperstack||imp.isComposite()) && imp.getNSlices()<=1)
 			isStack = false;
 		Orthogonal_Views existing = getInstance(imp);
 		if (existing!=null) {
-			if (imp==existing.imp) {
+			if (!batch)
 				existing.dispose();
-				return;
-			}
+			return;
 		}
 		if (!isStack) {
 			IJ.error("Orthogonal Views", "This command requires a stack, or a hyperstack with Z>1.");
@@ -96,12 +121,15 @@ public class Orthogonal_Views implements PlugIn, MouseListener, MouseMotionListe
 			IJ.error("Z spacing ("+(int)az+") is too large.");
 			return;
 		}
-		registerInstance();
+		if (!registerInstance())
+			return;
+		sliceSet = batch;
 		win = imp.getWindow();
 		canvas = win.getCanvas();
 		addListeners(canvas);
 		magnification= canvas.getMagnification();
-		imp.deleteRoi();
+		if (!batch)
+			imp.deleteRoi();
 		Rectangle r = canvas.getSrcRect();
 		if (imp.getID()==previousID)
 			crossLoc = new Point(previousX, previousY);
@@ -129,10 +157,13 @@ public class Orthogonal_Views implements PlugIn, MouseListener, MouseMotionListe
 		}
 	}
 
-	private void registerInstance() {
+	private boolean registerInstance() {
 		synchronized (instances) {
+			if (instances.containsKey(imp))
+				return false;
 			instances.put(imp, this);
 			instance = this;
+			return true;
 		}
 	}
 
@@ -165,19 +196,21 @@ public class Orthogonal_Views implements PlugIn, MouseListener, MouseMotionListe
 			targets = instances.values().toArray(new Orthogonal_Views[instances.size()]);
 		}
 		for (java.awt.Window window : java.awt.Window.getWindows()) {
-			if (!window.isDisplayable() || !"Sync_Windows".equals(window.getClass().getName()))
+			Class<?> controller = window.getClass();
+			if (!window.isDisplayable() ||
+					(controller!=SyncWindows.class && !"Sync_Windows".equals(controller.getName())))
 				continue;
 			try {
-				Field field = window.getClass().getDeclaredField("vwins");
+				Field field = controller.getDeclaredField("vwins");
 				field.setAccessible(true);
 				Vector selected = (Vector)field.get(window);
 				if (selected==null || !selected.contains(Integer.valueOf(source.imp.getID())))
 					continue;
-				field = window.getClass().getDeclaredField("cCursor");
+				field = controller.getDeclaredField("cCursor");
 				field.setAccessible(true);
 				if (!((Checkbox)field.get(window)).getState())
 					continue;
-				field = window.getClass().getDeclaredField("cSlice");
+				field = controller.getDeclaredField("cSlice");
 				field.setAccessible(true);
 				boolean syncSlice = ((Checkbox)field.get(window)).getState();
 				for (Orthogonal_Views target : targets) {
@@ -186,7 +219,7 @@ public class Orthogonal_Views implements PlugIn, MouseListener, MouseMotionListe
 						target.applySynchronizedCrossLoc(x, y, syncSlice?z:target.imp.getSlice()-1);
 				}
 			} catch (ReflectiveOperationException ignored) {
-				// Sync_Win is optional; unsupported versions keep independent orthogonal views.
+				// Ignore controllers with an incompatible field layout.
 			}
 		}
 	}

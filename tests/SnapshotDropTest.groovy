@@ -3,10 +3,16 @@ import ij.IJ
 import ij.ImageJ
 import ij.ImagePlus
 import ij.ImageStack
+import ij.Menus
 import ij.WindowManager
 import ij.io.FileSaver
 import ij.plugin.DragAndDrop
+import ij.plugin.Orthogonal_Views
+import ij.plugin.frame.SyncWindows
 import ij.process.FloatProcessor
+import java.awt.EventQueue
+import java.awt.event.ItemEvent
+import java.awt.event.KeyEvent
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -61,6 +67,51 @@ try {
         assert image.getSlice() == 2 && image.getNSlices() == 3
         assert image.displayRangeMin == 1.5 && image.displayRangeMax == 120.5
     }
+    def sources = WindowManager.getIDList().collect { WindowManager.getImage(it) }
+    sources.first().setRoi(1, 1, 3, 2)
+    def outside = new ImagePlus('unselected', stack.duplicate())
+    outside.show()
+    IJ.run('Synchronize Windows')
+    def sync = SyncWindows.getInstance()
+    EventQueue.invokeAndWait {
+        def list = sync.@wList
+        sources.each { list.select(list.items.toList().indexOf(it.title)) }
+        list.dispatchEvent(new ItemEvent(list, ItemEvent.ITEM_STATE_CHANGED, 0, ItemEvent.SELECTED))
+        WindowManager.setCurrentWindow(outside.window)
+    }
+    assert sources.every { sync.getIndexOfImage(it) >= 0 }
+    assert sync.getIndexOfImage(outside) == -1
+    assert Menus.getShortcuts()[KeyEvent.VK_H + 200] == 'Orthogonal Views'
+    EventQueue.invokeAndWait {
+        def ij = IJ.getInstance()
+        ij.keyPressed(new KeyEvent(ij, KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
+            KeyEvent.SHIFT_DOWN_MASK, KeyEvent.VK_H, 'H' as char))
+    }
+    def awaitViews = {
+        long deadline = System.currentTimeMillis() + 5000
+        while (WindowManager.getImageCount() < 7 && System.currentTimeMillis() < deadline) Thread.sleep(25)
+        assert WindowManager.getImageCount() == 7 : WindowManager.getImageTitles().toList()
+        assert sources.every { Orthogonal_Views.isOrthoViewsImage(it) && it.getSlice() == 2 }
+        assert !Orthogonal_Views.isOrthoViewsImage(outside)
+        assert sources.first().roi.bounds == new java.awt.Rectangle(1, 1, 3, 2)
+    }
+    awaitViews()
+    def first = sources.first().canvas.mouseListeners.find { it instanceof Orthogonal_Views }
+    EventQueue.invokeAndWait { first.getXZImage().close() }
+    EventQueue.invokeAndWait { }
+    assert WindowManager.getImageCount() == 5
+    IJ.run(sources.last(), 'Orthogonal Views', '')
+    awaitViews()
+    def opened = WindowManager.getIDList().toList()
+    IJ.run(sources.first(), 'Orthogonal Views', '')
+    assert WindowManager.getIDList().toList() == opened
+    EventQueue.invokeAndWait {
+        sync.close()
+        sources.each { it.close() }
+    }
+    EventQueue.invokeAndWait { }
+    assert WindowManager.getImageCount() == 1
+    println 'PASS: selected ZIP stacks opened once, skipping the unselected active image'
     closeImages()
     def v1 = [format: 'fiji-snapshot', version: 1, images: [[
         id: 'image-1', title: 'drop-v1', dimensions: dimensions,

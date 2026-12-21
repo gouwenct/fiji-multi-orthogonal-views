@@ -1,4 +1,4 @@
-"""Run with stock and v0.1.0 ij JAR paths; exercises install and rollback."""
+"""Pass stock, v0.1.0 and optionally v0.2.0 and dual-sync JARs to test installation and rollback."""
 import contextlib
 import importlib.util
 import io
@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("apply_patch", root / "tools/apply_patch.py")
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
-expected_jar = "2f880b1489130fef7dcc085c2fc5e39a06a74f02062350cf692b1ebad81cd9f9"
+expected_jar = "f20b3ccf2aaaaa3075e1672ca4531f1fc505b3b5c35a306e9b16d1828f71dcbe"
 source = root / "src/Snapshot_.groovy"
 
 
@@ -39,7 +39,8 @@ with tempfile.TemporaryDirectory(prefix="patch-test-", dir=root / "dist") as dir
             script.write_bytes(b"old snapshot script\n")
         return jar, script
 
-    for n, original in enumerate(map(Path, sys.argv[1:])):
+    assert len(sys.argv) in (3, 4, 5), "Pass stock, v0.1.0 and optionally v0.2.0 and dual-sync JARs"
+    for n, original in enumerate(map(Path, sys.argv[1:3])):
         jar, script = fixture("accepted-" + str(n), original, n != 0)
         original_hash = installer.sha256(jar)
         assert install(jar) == 0
@@ -50,7 +51,29 @@ with tempfile.TemporaryDirectory(prefix="patch-test-", dir=root / "dist") as dir
             assert script.with_name(script.name + ".before-v0.2.0").read_bytes() == b"old snapshot script\n"
         assert install(jar) == 1, "Already patched JAR must not be overwritten"
 
-    assert len(sys.argv) == 3, "Pass both stock and published v0.1.0 JAR fixtures"
+    upgrades = [(installer.V020_SHA256, ".before-synchronize-windows"),
+                (installer.DUAL_SYNC_SHA256, ".before-batch-orthogonal")]
+    for original, (digest, suffix) in zip(map(Path, sys.argv[3:]), upgrades):
+        assert installer.sha256(original) == digest
+        jar, script = fixture("upgrade" + suffix, original)
+        script_backup = script.with_name(script.name + ".before-v0.2.0")
+        script_backup.write_bytes(b"older backup")
+        backup = jar.with_name(jar.name + suffix)
+        with patch.object(Path, "replace", side_effect=PermissionError("JAR locked")):
+            try:
+                install(jar)
+                raise AssertionError("Locked JAR must fail installation")
+            except PermissionError:
+                pass
+        assert installer.sha256(jar) == installer.sha256(backup) == digest
+        assert not list(jar.parent.glob("*.tmp"))
+        assert install(jar) == 0
+        assert installer.sha256(jar) == expected_jar
+        assert script.read_bytes() == b"old snapshot script\n"
+        assert script_backup.read_bytes() == b"older backup"
+        assert install(jar) == 1
+        print(f"PASS: {suffix} upgrade, lock retry, JAR backup and Snapshot preservation")
+
     stock = Path(sys.argv[1])
     misplaced = work / "loose" / "ij-1.54p.jar"
     misplaced.parent.mkdir()
